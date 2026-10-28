@@ -21,6 +21,7 @@ class Idea(BaseModel):
     pos_x = FloatField(default=0.0)
     pos_y = FloatField(default=0.0)
     has_position = BooleanField(default=False)
+    accent_color = CharField(max_length=7, default="#3b82f6")
 
     class Meta:
         table_name = "ideas"
@@ -86,3 +87,4 @@ def init_db():
     _ensure_column("ideas", "pos_x", "REAL DEFAULT 0")
     _ensure_column("ideas", "pos_y", "REAL DEFAULT 0")
     _ensure_column("ideas", "has_position", "INTEGER DEFAULT 0")
+    _ensure_column("ideas", "accent_color", "TEXT DEFAULT '#3b82f6'")

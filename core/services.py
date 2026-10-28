@@ -2,10 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import List, Optional, Tuple
 import random
-
-from .models import (
-    Idea, Goal, Category, IdeaGoal, IdeaCategory, Connection
-)
+from .models import Idea, Goal, Category, IdeaGoal, IdeaCategory, Connection
 
 
 # ---------- Идеи ----------
@@ -61,9 +58,10 @@ def get_goals_for_idea(idea: Idea) -> List[Goal]:
 
 
 def set_goals_for_idea(idea: Idea, goals: List[Goal]) -> None:
-    IdeaGoal.delete().where(IdeaGoal.idea == idea).execute()
-    for g in goals:
-        IdeaGoal.create(idea=idea, goal=g)
+    with IdeaGoal._meta.database.atomic():
+        IdeaGoal.delete().where(IdeaGoal.idea == idea).execute()
+        for goal in goals:
+            IdeaGoal.create(idea=idea, goal=goal)
 
 
 def list_ideas_for_goal(goal: Goal) -> List[Idea]:
@@ -91,9 +89,10 @@ def get_categories_for_idea(idea: Idea) -> List[Category]:
 
 
 def set_categories_for_idea(idea: Idea, categories: List[Category]) -> None:
-    IdeaCategory.delete().where(IdeaCategory.idea == idea).execute()
-    for c in categories:
-        IdeaCategory.create(idea=idea, category=c)
+    with IdeaCategory._meta.database.atomic():
+        IdeaCategory.delete().where(IdeaCategory.idea == idea).execute()
+        for category in categories:
+            IdeaCategory.create(idea=idea, category=category)
 
 
 # ---------- Связи ----------
@@ -203,8 +202,19 @@ TECHNIQUES = {
         ],
     ),
 }
+
+
 def update_idea_position(idea: Idea, x: float, y: float) -> None:
     idea.pos_x = float(x)
     idea.pos_y = float(y)
     idea.has_position = True
     idea.save(only=[Idea.pos_x, Idea.pos_y, Idea.has_position])
+
+
+def update_idea_color(idea: Idea, color: str) -> None:
+    color = (color or "").strip()
+    if len(color) != 7 or not color.startswith("#"):
+        raise ValueError("Некорректный цвет")
+    int(color[1:], 16)
+    idea.accent_color = color.lower()
+    idea.save(only=[Idea.accent_color])

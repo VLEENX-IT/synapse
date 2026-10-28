@@ -5,13 +5,12 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QGraphicsView, QGraphicsScene, QGraphicsObject, QGraphicsPathItem,
-    QGraphicsItem, QGraphicsSimpleTextItem, QMenu
+    QGraphicsItem, QGraphicsSimpleTextItem, QMenu, QColorDialog
 )
 
 from core.models import Idea
 from core.services import (
     list_ideas, connections_for_idea, update_idea_position,
-    get_categories_for_idea,
 )
 
 
@@ -63,6 +62,7 @@ class IdeaCardItem(QGraphicsObject):
     connect_requested = Signal(int)
     position_released = Signal(int, float, float)
     moved = Signal(int)
+    color_requested = Signal(int)
 
     def __init__(self, idea: Idea, connections_count: int = 0,
                  accent: QColor | None = None):
@@ -196,6 +196,7 @@ class IdeaCardItem(QGraphicsObject):
         menu = QMenu()
         a_edit = menu.addAction("Редактировать")
         a_connect = menu.addAction("Связать с…")
+        a_color = menu.addAction("Цвет…")
         menu.addSeparator()
         a_delete = menu.addAction("Удалить")
         chosen = menu.exec(e.screenPos())
@@ -203,6 +204,8 @@ class IdeaCardItem(QGraphicsObject):
             self.edit_requested.emit(self.idea_id)
         elif chosen == a_connect:
             self.connect_requested.emit(self.idea_id)
+        elif chosen == a_color:
+            self.color_requested.emit(self.idea_id)
         elif chosen == a_delete:
             self.delete_requested.emit(self.idea_id)
 
@@ -353,6 +356,7 @@ class WorkspaceScene(QGraphicsScene):
     idea_edit_requested = Signal(int)
     idea_delete_requested = Signal(int)
     idea_connect_requested = Signal(int)
+    idea_color_requested = Signal(int)
     connection_edit_requested = Signal(int)
 
     def __init__(self, parent=None):
@@ -404,8 +408,12 @@ class WorkspaceScene(QGraphicsScene):
                 conn_pairs.setdefault(key, []).append(conn)
 
         for idea in ideas:
-            cats = get_categories_for_idea(idea)
-            accent = _color_for_name(cats[0].name) if cats else QColor("#3b82f6")
+            try:
+                accent = QColor(idea.accent_color or "#3b82f6")
+                if not accent.isValid():
+                    accent = QColor("#3b82f6")
+            except AttributeError:
+                accent = QColor("#3b82f6")
             card = IdeaCardItem(
                 idea,
                 connections_count=conn_count.get(idea.id, 0),
@@ -414,6 +422,7 @@ class WorkspaceScene(QGraphicsScene):
             card.edit_requested.connect(self.idea_edit_requested)
             card.delete_requested.connect(self.idea_delete_requested)
             card.connect_requested.connect(self.idea_connect_requested)
+            card.color_requested.connect(self.idea_color_requested)
             card.moved.connect(self._on_card_moved)
             card.position_released.connect(self._on_position_released)
             self.addItem(card)

@@ -33,9 +33,7 @@ class TechniquesDialog(QDialog):
         layout.addWidget(self.desc_label)
 
         self.step_label = QLabel()
-        f = self.step_label.font()
-        f.setBold(True)
-        self.step_label.setFont(f)
+        self.step_label.setStyleSheet("font-weight: bold; font-size: 15px;")
         layout.addWidget(self.step_label)
 
         self.prompt_label = QLabel()
@@ -43,6 +41,7 @@ class TechniquesDialog(QDialog):
         layout.addWidget(self.prompt_label)
 
         self.answer_edit = QTextEdit()
+        self.answer_edit.setPlaceholderText("Запишите свои мысли…")
         layout.addWidget(self.answer_edit, 1)
 
         nav = QHBoxLayout()
@@ -66,6 +65,8 @@ class TechniquesDialog(QDialog):
 
     def _on_technique_changed(self, idx):
         key = self.combo.currentData()
+        if not key:
+            return
         self._current_technique = TECHNIQUES[key]
         self._step_index = 0
         self._answers = []
@@ -97,8 +98,7 @@ class TechniquesDialog(QDialog):
 
     def _next(self):
         self._store_answer()
-        steps = self._current_technique.steps
-        if self._step_index < len(steps) - 1:
+        if self._step_index < len(self._current_technique.steps) - 1:
             self._step_index += 1
             self._render_step()
         else:
@@ -129,7 +129,9 @@ class TechniquesDialog(QDialog):
             f"[{self._current_technique.steps[i].title}]\n{a}"
             for i, a in enumerate(self._answers) if a
         )
-        idea = create_idea(title.strip(), description)
-        QMessageBox.information(
-            self, "Сохранено", f"Идея «{idea.title}» сохранена."
-        )
+        try:
+            idea = create_idea(title.strip(), description)
+        except Exception as exc:
+            QMessageBox.critical(self, "Ошибка", str(exc))
+            return
+        QMessageBox.information(self, "Сохранено", f"Идея «{idea.title}» сохранена.")
