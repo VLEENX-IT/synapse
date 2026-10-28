@@ -1,18 +1,20 @@
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QKeySequence, QColor
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter, QListWidget,
     QListWidgetItem, QLabel, QLineEdit, QPushButton, QTextEdit, QToolBar,
     QMessageBox, QDialog, QSystemTrayIcon, QStyle, QMenu, QApplication,
-    QTabWidget, QInputDialog
+    QTabWidget, QInputDialog, QFileDialog, QColorDialog
 )
 
 from core.models import Idea, Connection
+from core.db import DB_PATH
+from core.backup import export_database, import_database
 from core.services import (
     create_idea, delete_idea, list_ideas, total_connections,
     get_goals_for_idea, get_categories_for_idea,
     create_connection, connections_for_idea, other_idea,
-    random_idea, random_pair,
+    random_idea, random_pair, update_idea_color,
 )
 from hotkeys import HotkeyManager
 from ui.dialogs import IdeaEditDialog, ConnectionDialog, GoalsDialog
@@ -123,6 +125,16 @@ class MainWindow(QMainWindow):
 
         tb.addSeparator()
 
+        a_export = QAction("Экспорт данных", self)
+        a_export.triggered.connect(self.action_export_data)
+        tb.addAction(a_export)
+
+        a_import = QAction("Импорт данных", self)
+        a_import.triggered.connect(self.action_import_data)
+        tb.addAction(a_import)
+
+        tb.addSeparator()
+
         a_refresh = QAction("Обновить", self)
         a_refresh.setShortcut(QKeySequence("F5"))
         a_refresh.triggered.connect(self.refresh_all)
@@ -137,6 +149,7 @@ class MainWindow(QMainWindow):
         sc.idea_edit_requested.connect(self._open_idea_by_id)
         sc.idea_delete_requested.connect(self._delete_idea_by_id)
         sc.idea_connect_requested.connect(self._connect_from_idea)
+        sc.idea_color_requested.connect(self._change_idea_color)
         sc.connection_edit_requested.connect(self._edit_connection_by_id)
         self.tabs.addTab(self.workspace_view, "Пространство")
 
@@ -395,6 +408,66 @@ class MainWindow(QMainWindow):
         conn.description = text
         conn.save()
         self.refresh_all()
+
+    def _change_idea_color(self, idea_id: int):
+        idea = Idea.get_or_none(Idea.id == idea_id)
+        if not idea:
+            return
+        initial = QColor(idea.accent_color or "#3b82f6")
+        color = QColorDialog.getColor(initial, self, "Цвет карточки")
+        if not color.isValid():
+            return
+        try:
+            update_idea_color(idea, color.name())
+            self.refresh_workspace()
+        except Exception as exc:
+            QMessageBox.critical(self, "Ошибка", f"Не удалось изменить цвет: {exc}")
+
+    def action_export_data(self):
+        default_path = str(DB_PATH.with_name("synapse_backup.db"))
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Экспорт данных SYNAPSE", default_path,
+            "База данных SQLite (*.db);;Все файлы (*)",
+        )
+        if not path:
+            return
+        try:
+            saved_path = export_database(path)
+            QMessageBox.information(
+                self, "Экспорт завершён",
+                "Все идеи, связи, цели, категории и расположение карточек сохранены в файл:\n"
+                f"{saved_path}",
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "Ошибка экспорта", str(exc))
+
+    def action_import_data(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Импорт данных SYNAPSE", str(DB_PATH.parent),
+            "База данных SQLite (*.db *.sqlite *.sqlite3);;Все файлы (*)",
+        )
+        if not path:
+            return
+        answer = QMessageBox.warning(
+            self, "Заменить текущие данные?",
+            "Импорт заменит текущие идеи, цели, категории и связи данными из выбранного файла.\n\n"
+            "Перед заменой приложение автоматически сохранит резервную копию текущей базы.\n\n"
+            "Продолжить?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return
+        try:
+            backup_path = import_database(path)
+            self.refresh_all()
+            QMessageBox.information(
+                self, "Импорт завершён",
+                "Данные импортированы успешно.\n"
+                f"Резервная копия прежних данных: {backup_path}",
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "Ошибка импорта", str(exc))
 
     # ---------- данные ----------
 
