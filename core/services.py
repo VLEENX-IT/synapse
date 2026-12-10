@@ -2,7 +2,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import List, Optional, Tuple
 import random
-from .models import Idea, Goal, Category, IdeaGoal, IdeaCategory, Connection
+from .search import SearchResult, search_ideas
+from .models import Idea, Goal, Category, IdeaGoal, IdeaCategory, Cluster, IdeaCluster, Connection
 
 
 # ---------- Идеи ----------
@@ -15,6 +16,7 @@ def create_idea(title: str, description: str = "") -> Idea:
         title=title,
         description=(description or "").strip(),
         created_at=datetime.now(),
+        last_touched_at=datetime.now(),
     )
 
 
@@ -23,21 +25,59 @@ def update_idea(idea: Idea, title: str, description: str) -> Idea:
     if title:
         idea.title = title
     idea.description = (description or "").strip()
+    idea.last_touched_at = datetime.now()
     idea.save()
     return idea
 
 
+def mark_idea_touched(idea: Idea) -> None:
+    idea.last_touched_at = datetime.now()
+    idea.save(only=[Idea.last_touched_at])
+
+
 def delete_idea(idea: Idea) -> None:
-    idea.delete_instance(recursive=True)
+    """Move an idea to the recycle bin instead of deleting it permanently."""
+    idea.deleted_at = datetime.now()
+    idea.save(only=[Idea.deleted_at])
 
 
-def list_ideas(search: str = "") -> List[Idea]:
-    q = Idea.select()
-    if search:
-        q = q.where(
-            (Idea.title.contains(search)) | (Idea.description.contains(search))
-        )
-    return list(q.order_by(Idea.created_at.desc()))
+def restore_idea(idea: Idea) -> None:
+    idea.deleted_at = None
+    idea.save(only=[Idea.deleted_at])
+
+
+def purge_expired_ideas(days: int = 30) -> int:
+    from datetime import timedelta
+    cutoff = datetime.now() - timedelta(days=max(1, int(days)))
+    expired = list(Idea.select().where(Idea.deleted_at.is_null(False), Idea.deleted_at <= cutoff))
+    for idea in expired:
+        idea.delete_instance(recursive=True)
+    return len(expired)
+
+
+def list_deleted_ideas() -> List[Idea]:
+    return list(Idea.select().where(Idea.deleted_at.is_null(False)).order_by(Idea.deleted_at.desc()))
+
+
+def set_idea_status(idea: Idea, status: str) -> None:
+    allowed = {"В работе", "Прототип", "Готово", "Отложено", "Архив"}
+    if status not in allowed:
+        raise ValueError("Неизвестный статус")
+    idea.status = status
+    idea.last_touched_at = datetime.now()
+    idea.save(only=[Idea.status, Idea.last_touched_at])
+
+
+def list_ideas(search: str = "", smart: bool = True) -> List[Idea]:
+    return search_ideas_detailed(search, smart).ideas
+
+
+def search_ideas_detailed(search: str = "", smart: bool = True) -> SearchResult:
+    """Поиск с поправкой раскладки и опечаток. Возвращает SearchResult(ideas, note)."""
+    ideas = list(Idea.select().where(Idea.deleted_at.is_null(True)).order_by(Idea.created_at.desc()))
+    if not (search or "").strip():
+        return SearchResult(ideas)
+    return search_ideas(search, ideas, smart)
 
 
 # ---------- Цели ----------
@@ -47,6 +87,12 @@ def create_goal(name: str) -> Goal:
     if not name:
         raise ValueError("Название цели не может быть пустым")
     return Goal.create(name=name)
+
+
+def delete_goal(goal: Goal) -> None:
+    with Goal._meta.database.atomic():
+        IdeaGoal.delete().where(IdeaGoal.goal == goal).execute()
+        goal.delete_instance()
 
 
 def list_goals() -> List[Goal]:
@@ -77,6 +123,12 @@ def create_category(name: str) -> Category:
     return Category.create(name=name)
 
 
+def delete_category(category: Category) -> None:
+    with Category._meta.database.atomic():
+        IdeaCategory.delete().where(IdeaCategory.category == category).execute()
+        category.delete_instance()
+
+
 def list_categories() -> List[Category]:
     return list(Category.select().order_by(Category.name))
 
@@ -95,18 +147,58 @@ def set_categories_for_idea(idea: Idea, categories: List[Category]) -> None:
             IdeaCategory.create(idea=idea, category=category)
 
 
+
+
+# ---------- Кластеры (связь многие-ко-многим) ----------
+
+def create_cluster(name: str, color: str = "#8b5cf6") -> Cluster:
+    name = (name or "").strip()
+    if not name:
+        raise ValueError("Название кластера не может быть пустым")
+    validate_cluster_color(color)
+    return Cluster.create(name=name, color=color.lower())
+
+
+def validate_cluster_color(color: str) -> str:
+    color = (color or "").strip()
+    if len(color) != 7 or not color.startswith("#"):
+        raise ValueError("Некорректный цвет кластера")
+    int(color[1:], 16)
+    return color.lower()
+
+
+def list_clusters() -> List[Cluster]:
+    return list(Cluster.select().order_by(Cluster.name))
+
+
+def get_clusters_for_idea(idea: Idea) -> List[Cluster]:
+    return [link.cluster for link in IdeaCluster.select().where(IdeaCluster.idea == idea)]
+
+
+def set_clusters_for_idea(idea: Idea, clusters: List[Cluster]) -> None:
+    with IdeaCluster._meta.database.atomic():
+        IdeaCluster.delete().where(IdeaCluster.idea == idea).execute()
+        for cluster in clusters:
+            IdeaCluster.create(idea=idea, cluster=cluster)
+
+
+def delete_cluster(cluster: Cluster) -> None:
+    with Cluster._meta.database.atomic():
+        IdeaCluster.delete().where(IdeaCluster.cluster == cluster).execute()
+        cluster.delete_instance()
+
+
 # ---------- Связи ----------
 
-def create_connection(idea_a: Idea, idea_b: Idea, description: str) -> Connection:
+def create_connection(idea_a: Idea, idea_b: Idea, description: str, relation_type: str = "Связь") -> Connection:
     if idea_a.id == idea_b.id:
         raise ValueError("Нельзя связать идею саму с собой")
     description = (description or "").strip()
-    if not description:
-        raise ValueError("Описание связи не может быть пустым")
     if len(description) > 200:
         raise ValueError("Описание связи не должно превышать 200 символов")
     return Connection.create(
-        idea_a=idea_a, idea_b=idea_b, description=description
+        idea_a=idea_a, idea_b=idea_b, description=description,
+        relation_type=(relation_type or "Связь")[:40],
     )
 
 
@@ -128,15 +220,22 @@ def total_connections() -> int:
 
 # ---------- Рандомайзер ----------
 
-def random_idea() -> Optional[Idea]:
-    ideas = list(Idea.select())
+def _pool(include_trash: bool = False) -> List[Idea]:
+    query = Idea.select()
+    if not include_trash:
+        query = query.where(Idea.deleted_at.is_null(True))
+    return list(query)
+
+
+def random_idea(include_trash: bool = False) -> Optional[Idea]:
+    ideas = _pool(include_trash)
     if not ideas:
         return None
     return random.choice(ideas)
 
 
-def random_pair() -> Optional[Tuple[Idea, Idea]]:
-    ideas = list(Idea.select())
+def random_pair(include_trash: bool = False) -> Optional[Tuple[Idea, Idea]]:
+    ideas = _pool(include_trash)
     if len(ideas) < 2:
         return None
     a, b = random.sample(ideas, 2)
@@ -199,6 +298,20 @@ TECHNIQUES = {
             Step("Вторая идея", "Опишите или выберите вторую идею."),
             Step("Ищем связь", "Что общего между ними? Какая ассоциация?"),
             Step("Новая идея", "Сформулируйте новую идею на стыке."),
+        ],
+    ),
+    "scamper": Technique(
+        key="scamper",
+        name="SCAMPER",
+        description="Проверяем идею через семь направлений преобразования.",
+        steps=[
+            Step("Замена (Substitute)", "Что можно заменить: материал, элемент, процесс или участника?"),
+            Step("Комбинирование (Combine)", "С чем можно объединить идею, чтобы получить новый эффект?"),
+            Step("Адаптация (Adapt)", "Как приспособить идею под другую задачу или условия?"),
+            Step("Изменение (Modify)", "Что можно увеличить, уменьшить, усилить или изменить?"),
+            Step("Другое применение (Put to another use)", "Где ещё можно применить эту идею?"),
+            Step("Исключение (Eliminate)", "Что можно убрать или упростить без потери сути?"),
+            Step("Перестановка (Reverse / Rearrange)", "Что изменится, если поменять порядок или перевернуть подход?"),
         ],
     ),
 }

@@ -3,7 +3,7 @@ from datetime import datetime
 from pathlib import Path
 import sqlite3
 
-from .db import DB_PATH, db
+from . import db as db_module
 from .models import init_db
 
 _REQUIRED_TABLES = {
@@ -37,15 +37,15 @@ def _validate_database(path: Path) -> None:
 def export_database(destination: str | Path) -> Path:
     """Создать согласованную копию базы, включая данные из WAL."""
     destination = Path(destination).expanduser().resolve()
-    if destination == DB_PATH.resolve():
+    if destination == db_module.DB_PATH.resolve():
         raise ValueError("Нельзя экспортировать базу поверх рабочего файла.")
     destination.parent.mkdir(parents=True, exist_ok=True)
     temp_path = destination.with_name(f".{destination.name}.export_tmp")
     temp_path.unlink(missing_ok=True)
-    db.connect(reuse_if_open=True)
+    db_module.db.connect(reuse_if_open=True)
     try:
         with sqlite3.connect(str(temp_path)) as target:
-            db.connection().backup(target)
+            db_module.db.connection().backup(target)
         _validate_database(temp_path)
         temp_path.replace(destination)
         return destination
@@ -57,17 +57,17 @@ def export_database(destination: str | Path) -> Path:
 def import_database(source: str | Path) -> Path:
     """Импортировать базу, предварительно сохранив текущую резервную копию."""
     source = Path(source).expanduser().resolve()
-    if source == DB_PATH.resolve():
+    if source == db_module.DB_PATH.resolve():
         raise ValueError("Выбран уже используемый файл базы данных.")
     _validate_database(source)
 
     # Сохраняем текущую базу отдельно перед заменой.
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    safety_copy = DB_PATH.with_name(f"ideas_before_import_{stamp}.db")
-    if DB_PATH.exists():
+    safety_copy = db_module.DB_PATH.with_name(f"ideas_before_import_{stamp}.db")
+    if db_module.DB_PATH.exists():
         export_database(safety_copy)
 
-    temp_path = DB_PATH.with_name(f".{DB_PATH.stem}_import_tmp.db")
+    temp_path = db_module.DB_PATH.with_name(f".{db_module.DB_PATH.stem}_import_tmp.db")
     replaced = False
     try:
         temp_path.unlink(missing_ok=True)
@@ -76,29 +76,29 @@ def import_database(source: str | Path) -> Path:
                 source_conn.backup(target_conn)
         _validate_database(temp_path)
 
-        db.close()
+        db_module.db.close()
         # Удаляем только служебные файлы закрытой базы после её checkpoint/close.
-        Path(str(DB_PATH) + "-wal").unlink(missing_ok=True)
-        Path(str(DB_PATH) + "-shm").unlink(missing_ok=True)
-        temp_path.replace(DB_PATH)
+        Path(str(db_module.DB_PATH) + "-wal").unlink(missing_ok=True)
+        Path(str(db_module.DB_PATH) + "-shm").unlink(missing_ok=True)
+        temp_path.replace(db_module.DB_PATH)
         replaced = True
         init_db()  # Добавляет новые столбцы, если импортированная база старая.
-        return safety_copy if safety_copy.exists() else DB_PATH
+        return safety_copy if safety_copy.exists() else db_module.DB_PATH
     except Exception:
         temp_path.unlink(missing_ok=True)
-        db.close()
+        db_module.db.close()
         # Если замена уже состоялась, по возможности откатываемся к сохранённой базе.
         if replaced and safety_copy.exists():
-            rollback_path = DB_PATH.with_name(f".{DB_PATH.stem}_rollback.db")
+            rollback_path = db_module.DB_PATH.with_name(f".{db_module.DB_PATH.stem}_rollback.db")
             try:
                 with sqlite3.connect(str(safety_copy)) as source_conn:
                     with sqlite3.connect(str(rollback_path)) as target_conn:
                         source_conn.backup(target_conn)
-                Path(str(DB_PATH) + "-wal").unlink(missing_ok=True)
-                Path(str(DB_PATH) + "-shm").unlink(missing_ok=True)
-                rollback_path.replace(DB_PATH)
+                Path(str(db_module.DB_PATH) + "-wal").unlink(missing_ok=True)
+                Path(str(db_module.DB_PATH) + "-shm").unlink(missing_ok=True)
+                rollback_path.replace(db_module.DB_PATH)
             finally:
                 rollback_path.unlink(missing_ok=True)
-        db.connect(reuse_if_open=True)
+        db_module.db.connect(reuse_if_open=True)
         raise
 

@@ -1,3 +1,4 @@
+from ui.widgets import remember_size
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QTextEdit, QPushButton,
     QComboBox, QMessageBox, QDialogButtonBox, QInputDialog
@@ -10,7 +11,7 @@ class TechniquesDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Техники генерации")
-        self.resize(720, 600)
+        remember_size(self, "techniques", 760, 620, 480, 380)
 
         self._current_technique = None
         self._step_index = 0
@@ -33,7 +34,7 @@ class TechniquesDialog(QDialog):
         layout.addWidget(self.desc_label)
 
         self.step_label = QLabel()
-        self.step_label.setStyleSheet("font-weight: bold; font-size: 15px;")
+        self.step_label.setObjectName("stepTitle")
         layout.addWidget(self.step_label)
 
         self.prompt_label = QLabel()

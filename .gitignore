@@ -3,3 +3,15 @@ __pycache__/
 .venv/
 venv/
 .env
+
+# PyInstaller
+build/
+dist/
+
+# IDE
+.idea/
+.vscode/
+
+# Системные файлы
+.DS_Store
+Thumbs.db
